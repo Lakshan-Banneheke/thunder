@@ -50,7 +50,8 @@ import (
 // bus is required: the gateway service publishes registration events on it, and the version service
 // publishes capture, apply and revert events.
 //
-// outbound builds the client the trusted issuer's user lookup is called with, and gatewayOutbound,
+// outbound builds the client the trusted issuer's user lookup and the value sink, when
+// gateway.value_capture names one, are called with, and gatewayOutbound,
 // which follows gateway.allow_private_addresses, the clients a gateway is called with.
 //
 // The stopper it returns stops the sweeps of unused values that applies start in the background, and
@@ -98,7 +99,7 @@ func Initialize(mux *http.ServeMux, mcpServer *mcp.Server, exporter export.Expor
 	h.afterDelete = versions.Forget
 	stores := newStoreService(gatewayStore, newGatewayClient(gatewayOutbound))
 	if capture != nil {
-		capture.bind(exporter, gatewayStore, stores, deployPipeline)
+		capture.bind(exporter, gatewayStore, stores, deployPipeline, newValueSink(valueCaptureConfig(), outbound))
 	}
 	if changes != nil {
 		changes.bind(versions)
