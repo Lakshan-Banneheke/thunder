@@ -409,6 +409,18 @@ gateway:
   apply_timeout_seconds: {{ .Values.configuration.gateway.applyTimeoutSeconds }}
   unused_value_grace_seconds: {{ .Values.configuration.gateway.unusedValueGraceSeconds }}
   unused_value_sweep_interval_seconds: {{ .Values.configuration.gateway.unusedValueSweepIntervalSeconds }}
+{{- with .Values.configuration.gateway.valueCapture }}
+{{- if .sinkUrl }}
+{{- if not (dig "sinkKeyRef" "name" "" .) }}
+{{- fail "configuration.gateway.valueCapture.sinkKeyRef.name is required with sinkUrl: the sink key is read from a Kubernetes Secret, never from the chart values" }}
+{{- end }}
+  value_capture:
+    sink_url: {{ .sinkUrl | quote }}
+    # The Secret sinkKeyRef names is mounted under config/secrets/value-sink; the server reads the
+    # file at load time, so the key is in neither this ConfigMap nor the release values.
+    sink_key: "file://config/secrets/value-sink/sink_key"
+{{- end }}
+{{- end }}
 
 direct_api:
   enabled: {{ .Values.configuration.directApi.enabled }}

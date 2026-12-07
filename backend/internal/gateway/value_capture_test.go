@@ -20,6 +20,7 @@ import (
 	"github.com/thunder-id/thunderid/internal/system/config"
 	"github.com/thunder-id/thunderid/internal/system/constants"
 	declarativeresource "github.com/thunder-id/thunderid/internal/system/declarative_resource"
+	"github.com/thunder-id/thunderid/internal/system/deployment"
 	"github.com/thunder-id/thunderid/internal/system/security"
 	"github.com/thunder-id/thunderid/internal/variablestore"
 	tidcommon "github.com/thunder-id/thunderid/pkg/thunderidengine/common"
@@ -101,7 +102,7 @@ func newCaptureFixture(t *testing.T) *captureFixture {
 	// of one write; a test of the retries sets its own.
 	f.capture.retryDelay = 5 * time.Millisecond
 	f.capture.attempts = 1
-	f.capture.bind(f.exporter, f.gateways, newStoreService(f.gateways, testGatewayClient()), newPipeline())
+	f.capture.bind(f.exporter, f.gateways, newStoreService(f.gateways, testGatewayClient()), newPipeline(), nil)
 	return f
 }
 
@@ -316,6 +317,111 @@ func TestACaptureGivesUpAfterItsAttempts(t *testing.T) {
 	assert.Equal(t, []string{"/variables/A", "/variables/A"}, f.paths())
 }
 
+// withSink points the fixture's capture at a sink of its own.
+func (f *captureFixture) withSink(t *testing.T) *fakeSink {
+	t.Helper()
+	sink := newFakeSink(t)
+	f.capture.sink = sinkFor(sink.url)
+	return sink
+}
+
+// With a sink, values go to it, naming the first gateway, and none to the gateway's store.
+func TestACaptureWithASinkSendsTheValuesToTheSink(t *testing.T) {
+	f := newCaptureFixture(t)
+	sink := f.withSink(t)
+	f.exporter.variables = map[string]string{"APPLICATION_MY_APP_CLIENT_ID": "the-id"}
+	f.exporter.secrets = map[string]string{"APPLICATION_MY_APP_CLIENT_SECRET": "the-secret"}
+
+	f.capture.CaptureValues(context.Background(), "application", struct{}{})
+	f.settle(t)
+
+	calls, others := f.received()
+	assert.Empty(t, calls, "a value went to the gateway's store though a sink is configured")
+	assert.Empty(t, others)
+	posts := sink.received()
+	require.Len(t, posts, 2)
+	values := map[string]string{}
+	for _, post := range posts {
+		assert.Equal(t, "gw-2", post.value["gatewayId"])
+		assert.Equal(t, testGatewayName, post.value["gatewayName"])
+		assert.Equal(t, deployment.Resolve(context.Background()), post.value["deploymentId"])
+		assert.NotEmpty(t, post.value["capturedAt"])
+		values[post.value["kind"].(string)+"/"+post.value["name"].(string)] = post.value["value"].(string)
+	}
+	assert.Equal(t, map[string]string{"variable/APPLICATION_MY_APP_CLIENT_ID": "the-id",
+		"secret/APPLICATION_MY_APP_CLIENT_SECRET": "the-secret"}, values)
+}
+
+// With a sink, the pipeline's first gateway is still the one named, so the CP's routing stays in charge.
+func TestACaptureWithASinkNamesThePipelinesFirstGateway(t *testing.T) {
+	f := newCaptureFixture(t)
+	sink := f.withSink(t)
+	f.capture.pipeline = pipelineOf(config.GatewayPipelineStage{Gateway: "other"})
+	f.exporter.secrets = map[string]string{"A": "1"}
+
+	f.capture.CaptureValues(context.Background(), "application", struct{}{})
+	f.settle(t)
+
+	posts := sink.received()
+	require.Len(t, posts, 1)
+	assert.Equal(t, "gw-1", posts[0].value["gatewayId"])
+	assert.Equal(t, "other", posts[0].value["gatewayName"])
+}
+
+// With a sink, a value captured while no gateway is registered is dropped, as without one.
+func TestACaptureWithASinkAndNoGatewaySendsNothing(t *testing.T) {
+	f := newCaptureFixture(t)
+	sink := f.withSink(t)
+	f.gateways.gateways = nil
+	f.exporter.secrets = map[string]string{"APPLICATION_MY_APP_CLIENT_SECRET": "the-secret"}
+
+	f.capture.CaptureValues(context.Background(), "application", struct{}{})
+	f.settle(t)
+
+	assert.Empty(t, sink.received())
+}
+
+// A sink that fails is tried again until it holds the value.
+func TestACaptureIsTriedAgainUntilTheSinkHoldsIt(t *testing.T) {
+	f := newCaptureFixture(t)
+	f.capture.attempts = 4
+	sink := f.withSink(t)
+	sink.failures = 2
+	f.exporter.variables = map[string]string{"A": "1"}
+
+	f.capture.CaptureValues(context.Background(), "application", struct{}{})
+	f.settle(t)
+
+	assert.Len(t, sink.received(), 3)
+}
+
+// A value the sink refuses is not sent again.
+func TestAValueTheSinkRefusesIsNotSentAgain(t *testing.T) {
+	f := newCaptureFixture(t)
+	f.capture.attempts = 4
+	sink := f.withSink(t)
+	sink.status = http.StatusBadRequest
+	f.exporter.variables = map[string]string{"A": "1"}
+
+	f.capture.CaptureValues(context.Background(), "application", struct{}{})
+	f.settle(t)
+
+	assert.Len(t, sink.received(), 1)
+}
+
+// Without a sink, a capture with no gateway still writes nothing, as before.
+func TestACaptureWithoutASinkOrGatewayWritesNothing(t *testing.T) {
+	f := newCaptureFixture(t)
+	f.gateways.gateways = nil
+	f.exporter.secrets = map[string]string{"A": "1"}
+
+	f.capture.CaptureValues(context.Background(), "application", struct{}{})
+	f.settle(t)
+
+	assert.Empty(t, f.paths())
+	assert.True(t, f.capture.idle())
+}
+
 // listedExporter lists resources of one type, each the ID it is read by, under rules that name the given
 // variables.
 type listedExporter struct {
@@ -443,6 +549,25 @@ func TestFillingWithoutAFirstGatewayReadsNothing(t *testing.T) {
 	assert.Empty(t, f.paths())
 }
 
+// With a sink, the variables the first gateway lacks are sent to the sink rather than to the gateway.
+func TestFillingWithASinkSendsTheMissingVariablesToTheSink(t *testing.T) {
+	f := newCaptureFixture(t)
+	sink := f.withSink(t)
+	f.held = []string{"HELD"}
+	f.exporter.variables = map[string]string{"HELD": "1", "MISSING": "2"}
+	agents := &listedExporter{fakeResourceExporter: fakeResourceExporter{resourceType: "agent"},
+		ids: []string{"a1"}, variables: []string{"Owner.ID"}}
+
+	f.capture.fillMissingVariables(context.Background(), []declarativeresource.ResourceExporter{agents})
+	f.settle(t)
+
+	assert.Equal(t, []string{"/variables"}, f.paths(), "only the listing went to the gateway")
+	posts := sink.received()
+	require.Len(t, posts, 1)
+	assert.Equal(t, "MISSING", posts[0].value["name"])
+	assert.Equal(t, "gw-2", posts[0].value["gatewayId"])
+}
+
 // A value a write has already put on its way is newer than the one the fill read, so the fill keeps it.
 func TestFillingKeepsAValueAlreadyOnItsWay(t *testing.T) {
 	f := newCaptureFixture(t)
@@ -450,7 +575,8 @@ func TestFillingKeepsAValueAlreadyOnItsWay(t *testing.T) {
 	f.capture.pending[key] = &pendingValue{gatewayID: "gw-2", collection: collectionVariables, name: "A",
 		value: "new", running: true}
 
-	f.capture.enqueue(context.Background(), "gw-2", collectionVariables, map[string]string{"A": "old"}, false)
+	f.capture.enqueue(context.Background(), &Gateway{ID: "gw-2"}, collectionVariables,
+		map[string]string{"A": "old"}, false)
 
 	assert.Equal(t, "new", f.capture.pending[key].value)
 	assert.False(t, f.capture.pending[key].again)
@@ -462,9 +588,11 @@ func TestFillingKeepsAValueCapturedMeanwhile(t *testing.T) {
 	f.capture.fills = 1
 	f.capture.capturedDuringFill = map[string]bool{}
 
-	f.capture.enqueue(context.Background(), "gw-2", collectionVariables, map[string]string{"A": "new"}, true)
+	f.capture.enqueue(context.Background(), &Gateway{ID: "gw-2"}, collectionVariables,
+		map[string]string{"A": "new"}, true)
 	f.settle(t)
-	f.capture.enqueue(context.Background(), "gw-2", collectionVariables, map[string]string{"A": "old"}, false)
+	f.capture.enqueue(context.Background(), &Gateway{ID: "gw-2"}, collectionVariables,
+		map[string]string{"A": "old"}, false)
 	f.settle(t)
 
 	calls, _ := f.received()

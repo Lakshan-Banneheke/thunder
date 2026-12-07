@@ -202,6 +202,12 @@ spec:
               mountPath: /opt/thunderid/config/secrets/user-lookup
               readOnly: true
             {{- end }}
+            {{- if (dig "gateway" "valueCapture" "sinkUrl" "" .Values.configuration) }}
+            # The value sink's key, from the Secret the values name.
+            - name: value-sink-key
+              mountPath: /opt/thunderid/config/secrets/value-sink
+              readOnly: true
+            {{- end }}
             {{- include "thunderid.redisTLSVolumeMounts" . | nindent 12 }}
             {{- /* Validate bootstrap configuration - patterns are mutually exclusive */ -}}
             {{- if and .Values.bootstrap.scripts .Values.bootstrap.configMap.name }}
@@ -274,6 +280,14 @@ spec:
               - key: {{ .key | default "client-secret" | quote }}
                 path: client_secret
         {{- end }}
+        {{- end }}
+        {{- if (dig "gateway" "valueCapture" "sinkUrl" "" .Values.configuration) }}
+        - name: value-sink-key
+          secret:
+            secretName: {{ dig "gateway" "valueCapture" "sinkKeyRef" "name" "" .Values.configuration | quote }}
+            items:
+              - key: {{ dig "gateway" "valueCapture" "sinkKeyRef" "key" "" .Values.configuration | default "sink-key" | quote }}
+                path: sink_key
         {{- end }}
         {{- include "thunderid.redisTLSVolumes" . | nindent 8 }}
         {{- if or .Values.bootstrap.scripts .Values.bootstrap.configMap.name }}

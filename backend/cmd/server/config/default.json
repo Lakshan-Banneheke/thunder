@@ -509,7 +509,11 @@
     "apply_timeout_seconds": 300,
     "unused_value_grace_seconds": 3600,
     "unused_value_sweep_interval_seconds": 300,
-    "pipeline": []
+    "pipeline": [],
+    "value_capture": {
+      "sink_url": "",
+      "sink_key": ""
+    }
   },
   "import": {
     "timeout_seconds": 120

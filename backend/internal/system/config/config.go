@@ -451,6 +451,45 @@ type GatewayConfig struct {
 	// every apply. A pointer so that
 	// an explicit zero is told from an omitted field.
 	UnusedValueSweepIntervalSeconds *int `yaml:"unused_value_sweep_interval_seconds" json:"unused_value_sweep_interval_seconds"` //nolint:lll
+	// ValueCapture is where the values a write captures are sent instead of the first gateway's store.
+	ValueCapture GatewayValueCaptureConfig `yaml:"value_capture" json:"value_capture"`
+}
+
+// GatewayValueCaptureConfig sends the values a control plane captures as resources are written to a
+// sink the operator runs, rather than to the first gateway's store, so the sink can hold them until
+// the gateway can be reached. Off, which is the default, while SinkURL is empty.
+//
+// Only the operator sets it. The sink receives secrets in plaintext, so it must be a service the
+// operator trusts with them.
+type GatewayValueCaptureConfig struct {
+	// SinkURL is the absolute http or https URL each captured value is posted to. It may name an
+	// internal address, since the operator sets it.
+	SinkURL string `yaml:"sink_url" json:"sink_url"`
+	// SinkKey is the shared secret presented to the sink with each value. Required with SinkURL.
+	SinkKey string `yaml:"sink_key" json:"sink_key"`
+}
+
+// Enabled reports whether captured values go to the sink.
+func (c GatewayValueCaptureConfig) Enabled() bool {
+	return c.SinkURL != ""
+}
+
+// Validate checks that a sink, when set, has an absolute http or https URL and a key.
+func (c GatewayValueCaptureConfig) Validate() error {
+	if !c.Enabled() {
+		if c.SinkKey != "" {
+			return fmt.Errorf("gateway.value_capture.sink_key is set without gateway.value_capture.sink_url")
+		}
+		return nil
+	}
+	sink, err := url.Parse(c.SinkURL)
+	if err != nil || (sink.Scheme != "http" && sink.Scheme != "https") || sink.Host == "" {
+		return fmt.Errorf("gateway.value_capture.sink_url must be an absolute http or https URL")
+	}
+	if c.SinkKey == "" {
+		return fmt.Errorf("gateway.value_capture.sink_key is required with gateway.value_capture.sink_url")
+	}
+	return nil
 }
 
 // GatewayPipelineStage is one stage of the deploy pipeline: a registered gateway, named.
@@ -1181,6 +1220,9 @@ func LoadConfig(configPath string, defaultPath string, serverHome string) (*Conf
 		return nil, err
 	}
 	if err := cfg.AuthZENPDP.Validate(); err != nil {
+		return nil, err
+	}
+	if err := cfg.Gateway.ValueCapture.Validate(); err != nil {
 		return nil, err
 	}
 
