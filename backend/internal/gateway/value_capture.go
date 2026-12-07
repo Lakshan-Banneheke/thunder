@@ -14,10 +14,10 @@ import (
 	"time"
 
 	declarativeresource "github.com/thunder-id/thunderid/internal/system/declarative_resource"
+	"github.com/thunder-id/thunderid/internal/system/deployment"
 	"github.com/thunder-id/thunderid/internal/system/log"
 	"github.com/thunder-id/thunderid/internal/system/security"
 	"github.com/thunder-id/thunderid/internal/variablestore"
-	tidcommon "github.com/thunder-id/thunderid/pkg/thunderidengine/common"
 )
 
 // captureTimeout bounds working out a resource's values, and each write of one to the gateway.
@@ -48,6 +48,10 @@ type placeholderValuer interface {
 // Only the default gateway receives values. There is no telling which other gateway a value is meant
 // for: another may hold its own value under the same name on purpose.
 //
+// With gateway.value_capture set, each value goes to the operator's sink instead, naming the first
+// gateway, and the sink holds it until that gateway can be reached. As without a sink, nothing is
+// captured while no gateway is registered.
+//
 // It is built before the services that call it and bound once the export and the gateway store
 // exist, because the export is built from those services' exporters. A capture before the binding
 // does nothing. The binding happens during startup, before any request is served, so it is not
@@ -58,7 +62,9 @@ type ValueCapture struct {
 	store    StoreServiceInterface
 	// pipeline finds the gateway the values go to: the first gateway, which auto apply deploys to.
 	pipeline pipeline
-	logger   *log.Logger
+	// sink, when set, receives each value in place of the gateway's store.
+	sink   *valueSink
+	logger *log.Logger
 
 	// retryDelay and attempts are how a write that failed is tried again, pushRetryDelay and
 	// pushAttempts unless a test shortens them.
@@ -77,11 +83,16 @@ type ValueCapture struct {
 // pendingValue is one value on its way to a gateway's store: the latest value given for its name,
 // and the write in flight or waiting for it.
 type pendingValue struct {
-	gatewayID, collection, name string
-	value                       string
-	failures                    int
-	timer                       *time.Timer
-	running                     bool
+	deploymentID, gatewayID, gatewayName, collection, name string
+	value                                                  string
+	// capturedAt is when the value was given, so a sink can tell which of two values is newer.
+	capturedAt time.Time
+	// fill marks a value a fill put rather than a write captured, which a sink keeps only when it
+	// holds no value under the name, as a fill never replaces one.
+	fill     bool
+	failures int
+	timer    *time.Timer
+	running  bool
 	// again records a newer value given while a write ran, to be written once it returns.
 	again bool
 }
@@ -97,11 +108,12 @@ func NewValueCapture() *ValueCapture {
 }
 
 func (c *ValueCapture) bind(values placeholderValuer, gateways storeInterface, store StoreServiceInterface,
-	p pipeline) {
+	p pipeline, sink *valueSink) {
 	c.values = values
 	c.gateways = gateways
 	c.store = store
 	c.pipeline = p
+	c.sink = sink
 }
 
 // CaptureValues writes the values the resource's export would refer to into the store of the gateway of
@@ -114,7 +126,7 @@ func (c *ValueCapture) bind(values placeholderValuer, gateways storeInterface, s
 // tried again, with a delay that grows with each failure, until it succeeds or the attempts run out;
 // a newer value for the same name replaces one still on its way. A value that never arrives is
 // logged by name, never by value, and the apply that later needs it reports it missing, which is
-// where it can be set by hand.
+// where it can be set by hand. With a sink, the values go to the sink instead of the gateway's store.
 func (c *ValueCapture) CaptureValues(ctx context.Context, resourceType string, resource interface{}) {
 	if c == nil || c.values == nil {
 		return
@@ -146,26 +158,28 @@ func (c *ValueCapture) CaptureValues(ctx context.Context, resourceType string, r
 		return
 	}
 
-	c.enqueue(ctx, gw.ID, collectionVariables, variables, true)
-	c.enqueue(ctx, gw.ID, collectionSecrets, secrets, true)
+	c.enqueue(ctx, gw, collectionVariables, variables, true)
+	c.enqueue(ctx, gw, collectionSecrets, secrets, true)
 }
 
 // enqueue puts each value in a collection on its way to the gateway's store, in the order of their
 // names. A value a write captures, with replace set, replaces one already on its way under the same
 // name. A value a fill puts, without it, is dropped when a value under that name is on its way or was
 // captured since a fill started.
-func (c *ValueCapture) enqueue(ctx context.Context, gatewayID, collection string, values map[string]string,
+func (c *ValueCapture) enqueue(ctx context.Context, gw *Gateway, collection string, values map[string]string,
 	replace bool) {
 	names := make([]string, 0, len(values))
 	for name := range values {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	deploymentID := deployment.Resolve(ctx)
+	now := time.Now()
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, name := range names {
-		key := gatewayID + "/" + collection + "/" + name
+		key := deploymentID + "/" + gw.ID + "/" + collection + "/" + name
 		p := c.pending[key]
 		if !replace && (p != nil || c.capturedDuringFill[key]) {
 			continue
@@ -174,10 +188,13 @@ func (c *ValueCapture) enqueue(ctx context.Context, gatewayID, collection string
 			c.capturedDuringFill[key] = true
 		}
 		if p == nil {
-			p = &pendingValue{gatewayID: gatewayID, collection: collection, name: name}
+			p = &pendingValue{deploymentID: deploymentID, gatewayID: gw.ID, gatewayName: gw.Name,
+				collection: collection, name: name}
 			c.pending[key] = p
 		}
 		p.value = values[name]
+		p.capturedAt = now
+		p.fill = !replace
 		p.failures = 0
 		if p.running {
 			p.again = true
@@ -202,12 +219,12 @@ func (c *ValueCapture) push(ctx context.Context, key string) {
 	}
 	p.timer = nil
 	p.running = true
-	value := p.value
+	value := *p
 	c.mu.Unlock()
 
 	// The write is the capture's own work, on a context of its own, bounded like the rest.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), captureTimeout)
-	refusal, svcErr := c.set(ctx, p.gatewayID, p.collection, p.name, value)
+	refusal, setErr := c.set(ctx, value)
 	cancel()
 
 	c.mu.Lock()
@@ -218,23 +235,23 @@ func (c *ValueCapture) push(ctx context.Context, key string) {
 		// A newer value arrived while this one was written; it goes now, whatever became of this one.
 		p.again, p.failures = false, 0
 		p.timer = time.AfterFunc(0, func() { c.push(ctx, key) })
-	case svcErr != nil && p.failures+1 < c.attempts:
+	case setErr != nil && p.failures+1 < c.attempts:
 		p.failures++
-		c.logger.Warn(ctx, "Failed to capture a value in the default gateway's store; it will be tried again",
-			log.String("gatewayID", p.gatewayID), log.String("collection", p.collection),
-			log.String("name", p.name), log.Int("failures", p.failures),
-			log.String("error", svcErr.Error.DefaultValue))
+		c.logger.Warn(ctx, "Failed to capture a value; it will be tried again",
+			log.String("destination", c.destination()), log.String("gatewayID", p.gatewayID),
+			log.String("collection", p.collection), log.String("name", p.name),
+			log.Int("failures", p.failures), log.Error(setErr))
 		p.timer = time.AfterFunc(c.pushDelay(p.failures), func() { c.push(ctx, key) })
-	case svcErr != nil:
-		c.logger.Error(ctx, "Gave up capturing a value in the default gateway's store",
-			log.String("gatewayID", p.gatewayID), log.String("collection", p.collection),
-			log.String("name", p.name), log.Int("failures", p.failures+1),
-			log.String("error", svcErr.Error.DefaultValue))
+	case setErr != nil:
+		c.logger.Error(ctx, "Gave up capturing a value",
+			log.String("destination", c.destination()), log.String("gatewayID", p.gatewayID),
+			log.String("collection", p.collection), log.String("name", p.name),
+			log.Int("failures", p.failures+1), log.Error(setErr))
 		delete(c.pending, key)
 	case refusal != nil:
-		c.logger.Warn(ctx, "The default gateway's store refused a captured value",
-			log.String("gatewayID", p.gatewayID), log.String("collection", p.collection),
-			log.String("name", p.name), log.Int("status", refusal.Status))
+		c.logger.Warn(ctx, "A captured value was refused",
+			log.String("destination", c.destination()), log.String("gatewayID", p.gatewayID),
+			log.String("collection", p.collection), log.String("name", p.name), log.Int("status", refusal.Status))
 		delete(c.pending, key)
 	default:
 		delete(c.pending, key)
@@ -251,22 +268,36 @@ func (c *ValueCapture) pushDelay(failures int) time.Duration {
 	return min(delay, pushRetryDelayMax)
 }
 
-// set writes one value to a collection of the gateway's store. A value is set rather than created:
-// it is set whether or not the name is held, so a resource written again, or a secret regenerated,
-// replaces what the gateway held under that name. The call goes through the same store service an
-// administrator's write to the store does, so the key is presented the same way.
-func (c *ValueCapture) set(ctx context.Context, gatewayID, collection, name, value string) (*StoreRefusal,
-	*tidcommon.ServiceError) {
-	if collection == collectionSecrets {
-		answer, svcErr := c.store.SetSecret(ctx, gatewayID, name, variablestore.SecretUpdateRequest{Value: value})
+// destination names where captured values go, for the logs: the value sink when one is configured,
+// otherwise the first gateway's store.
+func (c *ValueCapture) destination() string {
+	if c.sink != nil {
+		return "valueSink"
+	}
+	return "gatewayStore"
+}
+
+// set writes one value to a collection of the gateway's store, or posts it to the sink when one is
+// configured. A value is set rather than created: it is set whether or not the name is held, so a
+// resource written again, or a secret regenerated, replaces what the gateway held under that name.
+// The call goes through the same store service an administrator's write to the store does, so the key
+// is presented the same way.
+func (c *ValueCapture) set(ctx context.Context, v pendingValue) (*StoreRefusal, error) {
+	if c.sink != nil {
+		return c.sink.send(ctx, v)
+	}
+	if v.collection == collectionSecrets {
+		answer, svcErr := c.store.SetSecret(ctx, v.gatewayID, v.name,
+			variablestore.SecretUpdateRequest{Value: v.value})
 		if svcErr != nil {
-			return nil, svcErr
+			return nil, fmt.Errorf("%s: %s", svcErr.Code, svcErr.Error.DefaultValue)
 		}
 		return answer.Refusal, nil
 	}
-	answer, svcErr := c.store.SetVariable(ctx, gatewayID, name, variablestore.VariableUpdateRequest{Value: value})
+	answer, svcErr := c.store.SetVariable(ctx, v.gatewayID, v.name,
+		variablestore.VariableUpdateRequest{Value: v.value})
 	if svcErr != nil {
-		return nil, svcErr
+		return nil, fmt.Errorf("%s: %s", svcErr.Code, svcErr.Error.DefaultValue)
 	}
 	return answer.Refusal, nil
 }
@@ -358,7 +389,7 @@ func (c *ValueCapture) fillMissingVariablesOnce(ctx context.Context,
 	if len(missing) > 0 {
 		c.logger.Info(ctx, "Filling the variables the first gateway lacks", log.String("gatewayID", gw.ID),
 			log.Int("variables", len(missing)))
-		c.enqueue(ctx, gw.ID, collectionVariables, missing, false)
+		c.enqueue(ctx, gw, collectionVariables, missing, false)
 	}
 	return readErr
 }
