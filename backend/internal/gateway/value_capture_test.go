@@ -346,6 +346,7 @@ func TestACaptureWithASinkSendsTheValuesToTheSink(t *testing.T) {
 		assert.Equal(t, testGatewayName, post.value["gatewayName"])
 		assert.Equal(t, deployment.Resolve(context.Background()), post.value["deploymentId"])
 		assert.NotEmpty(t, post.value["capturedAt"])
+		assert.NotContains(t, post.value, "fill", "a captured value was marked as filled")
 		values[post.value["kind"].(string)+"/"+post.value["name"].(string)] = post.value["value"].(string)
 	}
 	assert.Equal(t, map[string]string{"variable/APPLICATION_MY_APP_CLIENT_ID": "the-id",
@@ -566,6 +567,22 @@ func TestFillingWithASinkSendsTheMissingVariablesToTheSink(t *testing.T) {
 	require.Len(t, posts, 1)
 	assert.Equal(t, "MISSING", posts[0].value["name"])
 	assert.Equal(t, "gw-2", posts[0].value["gatewayId"])
+	assert.Equal(t, true, posts[0].value["fill"],
+		"a filled value was not marked, so the sink may let it replace one")
+}
+
+// A value a write captures over a filled one on its way is no longer marked as filled.
+func TestACaptureOverAFilledValueIsNotMarkedAsFilled(t *testing.T) {
+	f := newCaptureFixture(t)
+	key := "gw-2/" + collectionVariables + "/A"
+	f.capture.pending[key] = &pendingValue{gatewayID: "gw-2", collection: collectionVariables, name: "A",
+		value: "filled", fill: true, running: true}
+
+	f.capture.enqueue(context.Background(), &Gateway{ID: "gw-2"}, collectionVariables,
+		map[string]string{"A": "captured"}, true)
+
+	assert.Equal(t, "captured", f.capture.pending[key].value)
+	assert.False(t, f.capture.pending[key].fill)
 }
 
 // A value a write has already put on its way is newer than the one the fill read, so the fill keeps it.

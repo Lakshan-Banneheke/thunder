@@ -120,6 +120,20 @@ func (suite *OutboundClientFactoryTestSuite) TestUnguardedClientReachesPrivateAd
 	suite.Equal(http.StatusOK, resp.StatusCode)
 }
 
+// The unguarded client without redirects reaches a private address from a factory that refuses them,
+// and returns a redirect instead of following it.
+func (suite *OutboundClientFactoryTestSuite) TestUnguardedClientWithoutRedirectsReturnsTheRedirect() {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}))
+	defer server.Close()
+
+	resp, err := Initialize(false).NewUnguardedHTTPClientWithoutRedirects(time.Second).Get(server.URL)
+	suite.Require().NoError(err)
+	_ = resp.Body.Close()
+	suite.Equal(http.StatusFound, resp.StatusCode)
+}
+
 // The shipped default.json leaves server.allow_private_addresses off, so the factory the service
 // managers build from it refuses a private address, and reaches it once a deployment turns it on.
 func (suite *OutboundClientFactoryTestSuite) TestShippedDefaultRefusesPrivateAddresses() {
@@ -159,6 +173,8 @@ func (suite *OutboundClientFactoryTestSuite) TestClientsShareTheFactoryTransport
 	suite.Same(guarded, transportOf(refusing.NewHTTPClientWithoutRedirects(time.Second)))
 	suite.Same(guarded, transportOf(refusing.NewHTTPClientWithCheckRedirect(time.Second, nil)))
 	suite.NotSame(guarded, transportOf(refusing.NewUnguardedHTTPClient(time.Second)))
+	suite.Same(transportOf(refusing.NewUnguardedHTTPClient(time.Second)),
+		transportOf(refusing.NewUnguardedHTTPClientWithoutRedirects(time.Second)))
 	suite.NotSame(guarded, transportOf(refusing.NewHTTPClientWithRootCAs(time.Second, x509.NewCertPool())))
 
 	allowing := newOutboundClientFactory(true)

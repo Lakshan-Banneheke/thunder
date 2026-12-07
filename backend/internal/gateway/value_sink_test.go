@@ -100,6 +100,20 @@ func TestTheSinkReceivesAValueWithItsKeyAndGateway(t *testing.T) {
 		"capturedAt": "2026-12-04T09:15:03.123Z"}, posts[0].value)
 }
 
+// A filled value is marked, so the sink keeps a value it already holds under the name.
+func TestTheSinkIsToldAValueWasFilled(t *testing.T) {
+	sink := newFakeSink(t)
+
+	_, err := sinkFor(sink.url).send(context.Background(), pendingValue{deploymentID: "dep-1",
+		gatewayID: "gw-2", gatewayName: "dev", collection: collectionVariables, name: "APP_ID", value: "the-id",
+		capturedAt: time.Now(), fill: true})
+
+	require.NoError(t, err)
+	posts := sink.received()
+	require.Len(t, posts, 1)
+	assert.Equal(t, true, posts[0].value["fill"])
+}
+
 // A 4xx answer is a refusal, and any other failure an error the value is sent again after.
 func TestTheSinksAnswersMapOntoRefusalsAndErrors(t *testing.T) {
 	for _, tc := range []struct {
@@ -129,6 +143,38 @@ func TestTheSinksAnswersMapOntoRefusalsAndErrors(t *testing.T) {
 			} else {
 				assert.Nil(t, refusal)
 			}
+		})
+	}
+}
+
+// A sink that redirects is an error, and the redirect is not followed: a 302 would otherwise be
+// repeated as a GET with no body, counted as delivered, and carry the key to wherever it points.
+func TestASinkThatRedirectsIsAnErrorAndTheKeyStaysPut(t *testing.T) {
+	for _, status := range []int{http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect,
+		http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var mu sync.Mutex
+			var reached []string
+			elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				reached = append(reached, r.Method+" "+r.Header.Get(constants.ValueSinkKeyHeaderName))
+				mu.Unlock()
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(elsewhere.Close)
+			sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, elsewhere.URL+"/capture/values", status)
+			}))
+			t.Cleanup(sink.Close)
+
+			refusal, err := sinkFor(sink.URL).send(context.Background(),
+				pendingValue{collection: collectionSecrets, name: "A", value: "1"})
+
+			assert.Error(t, err, "a redirect was taken as delivered")
+			assert.Nil(t, refusal)
+			mu.Lock()
+			defer mu.Unlock()
+			assert.Empty(t, reached, "the redirect was followed")
 		})
 	}
 }

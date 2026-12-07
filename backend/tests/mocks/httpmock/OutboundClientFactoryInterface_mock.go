@@ -378,3 +378,56 @@ func (_c *OutboundClientFactoryInterfaceMock_NewUnguardedHTTPClient_Call) RunAnd
 	_c.Call.Return(run)
 	return _c
 }
+
+// NewUnguardedHTTPClientWithoutRedirects provides a mock function for the type OutboundClientFactoryInterfaceMock
+func (_mock *OutboundClientFactoryInterfaceMock) NewUnguardedHTTPClientWithoutRedirects(timeout time.Duration) http.HTTPClientInterface {
+	ret := _mock.Called(timeout)
+
+	if len(ret) == 0 {
+		panic("no return value specified for NewUnguardedHTTPClientWithoutRedirects")
+	}
+
+	var r0 http.HTTPClientInterface
+	if returnFunc, ok := ret.Get(0).(func(time.Duration) http.HTTPClientInterface); ok {
+		r0 = returnFunc(timeout)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(http.HTTPClientInterface)
+		}
+	}
+	return r0
+}
+
+// OutboundClientFactoryInterfaceMock_NewUnguardedHTTPClientWithoutRedirects_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'NewUnguardedHTTPClientWithoutRedirects'
+type OutboundClientFactoryInterfaceMock_NewUnguardedHTTPClientWithoutRedirects_Call struct {
+	*mock.Call
+}
+
+// NewUnguardedHTTPClientWithoutRedirects is a helper method to define mock.On call
+//   - timeout time.Duration
+func (_e *OutboundClientFactoryInterfaceMock_Expecter) NewUnguardedHTTPClientWithoutRedirects(timeout any) *OutboundClientFactoryInterfaceMock_NewUnguardedHTTPClientWithoutRedirects_Call {
+	return &OutboundClientFactoryInterfaceMock_NewUnguardedHTTPClientWithoutRedirects_Call{Call: _e.mock.On("NewUnguardedHTTPClientWithoutRedirects", timeout)}
+}
+
+func (_c *OutboundClientFactoryInterfaceMock_NewUnguardedHTTPClientWithoutRedirects_Call) Run(run func(timeout time.Duration)) *OutboundClientFactoryInterfaceMock_NewUnguardedHTTPClientWithoutRedirects_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 time.Duration
+		if args[0] != nil {
+			arg0 = args[0].(time.Duration)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *OutboundClientFactoryInterfaceMock_NewUnguardedHTTPClientWithoutRedirects_Call) Return(hTTPClientInterface http.HTTPClientInterface) *OutboundClientFactoryInterfaceMock_NewUnguardedHTTPClientWithoutRedirects_Call {
+	_c.Call.Return(hTTPClientInterface)
+	return _c
+}
+
+func (_c *OutboundClientFactoryInterfaceMock_NewUnguardedHTTPClientWithoutRedirects_Call) RunAndReturn(run func(timeout time.Duration) http.HTTPClientInterface) *OutboundClientFactoryInterfaceMock_NewUnguardedHTTPClientWithoutRedirects_Call {
+	_c.Call.Return(run)
+	return _c
+}
