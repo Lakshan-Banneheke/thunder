@@ -40,6 +40,11 @@ type OutboundClientFactoryInterface interface {
 	// deployment configuration sets, such as the trusted issuer's JWKS URL, never for one an
 	// administrator or a client configures.
 	NewUnguardedHTTPClient(timeout time.Duration) HTTPClientInterface
+	// NewUnguardedHTTPClientWithoutRedirects returns a client with the given timeout that reaches any
+	// address, as NewUnguardedHTTPClient does, and returns a 3xx response instead of following it. Use
+	// it for a destination the deployment configuration sets when the request carries a credential or
+	// a body a redirect would resend elsewhere or drop.
+	NewUnguardedHTTPClientWithoutRedirects(timeout time.Duration) HTTPClientInterface
 	// NewDialer returns a dialer whose connection attempts are bounded by the given timeout. Zero
 	// leaves the bound to the context a dial is given.
 	NewDialer(timeout time.Duration) DialerInterface
@@ -88,6 +93,13 @@ func (f *outboundClientFactory) NewHTTPClientWithRootCAs(timeout time.Duration,
 func (f *outboundClientFactory) NewUnguardedHTTPClient(timeout time.Duration) HTTPClientInterface {
 	f.buildTransports()
 	return newClient(timeout, f.unguarded, nil)
+}
+
+// NewUnguardedHTTPClientWithoutRedirects returns a client with the given timeout that reaches any
+// address and does not follow redirects.
+func (f *outboundClientFactory) NewUnguardedHTTPClientWithoutRedirects(timeout time.Duration) HTTPClientInterface {
+	f.buildTransports()
+	return newClient(timeout, f.unguarded, refuseRedirects)
 }
 
 // NewDialer returns a dialer whose connection attempts are bounded by the given timeout.

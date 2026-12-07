@@ -574,7 +574,7 @@ func TestFillingWithASinkSendsTheMissingVariablesToTheSink(t *testing.T) {
 // A value a write captures over a filled one on its way is no longer marked as filled.
 func TestACaptureOverAFilledValueIsNotMarkedAsFilled(t *testing.T) {
 	f := newCaptureFixture(t)
-	key := "gw-2/" + collectionVariables + "/A"
+	key := deployment.Resolve(context.Background()) + "/gw-2/" + collectionVariables + "/A"
 	f.capture.pending[key] = &pendingValue{gatewayID: "gw-2", collection: collectionVariables, name: "A",
 		value: "filled", fill: true, running: true}
 
@@ -585,10 +585,32 @@ func TestACaptureOverAFilledValueIsNotMarkedAsFilled(t *testing.T) {
 	assert.False(t, f.capture.pending[key].fill)
 }
 
+// Two deployments that share a gateway ID each keep their own value under a name, and each goes to the
+// sink under its own deployment.
+func TestACaptureInAnotherDeploymentDoesNotReplaceAValueOnItsWay(t *testing.T) {
+	f := newCaptureFixture(t)
+	sink := f.withSink(t)
+	keyA := "dep-a/gw-2/" + collectionSecrets + "/A"
+	f.capture.pending[keyA] = &pendingValue{deploymentID: "dep-a", gatewayID: "gw-2",
+		collection: collectionSecrets, name: "A", value: "a", running: true}
+
+	f.capture.enqueue(deployment.WithID(context.Background(), "dep-b"), &Gateway{ID: "gw-2"},
+		collectionSecrets, map[string]string{"A": "b"}, true)
+
+	require.Eventually(t, func() bool { return len(sink.received()) == 1 }, 5*time.Second, 5*time.Millisecond)
+	posts := sink.received()
+	assert.Equal(t, "dep-b", posts[0].value["deploymentId"])
+	assert.Equal(t, "b", posts[0].value["value"])
+	f.capture.mu.Lock()
+	defer f.capture.mu.Unlock()
+	assert.Equal(t, "a", f.capture.pending[keyA].value)
+	assert.False(t, f.capture.pending[keyA].again)
+}
+
 // A value a write has already put on its way is newer than the one the fill read, so the fill keeps it.
 func TestFillingKeepsAValueAlreadyOnItsWay(t *testing.T) {
 	f := newCaptureFixture(t)
-	key := "gw-2/" + collectionVariables + "/A"
+	key := deployment.Resolve(context.Background()) + "/gw-2/" + collectionVariables + "/A"
 	f.capture.pending[key] = &pendingValue{gatewayID: "gw-2", collection: collectionVariables, name: "A",
 		value: "new", running: true}
 
