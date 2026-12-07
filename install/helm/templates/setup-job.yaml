@@ -203,7 +203,7 @@ spec:
               readOnly: true
             {{- end }}
             {{- if (dig "gateway" "valueCapture" "sinkUrl" "" .Values.configuration) }}
-            # The value sink's key, from the Secret the values name.
+            # The value sink's API key, from the Secret the values name.
             - name: value-sink-key
               mountPath: /opt/thunderid/config/secrets/value-sink
               readOnly: true
@@ -284,10 +284,10 @@ spec:
         {{- if (dig "gateway" "valueCapture" "sinkUrl" "" .Values.configuration) }}
         - name: value-sink-key
           secret:
-            secretName: {{ dig "gateway" "valueCapture" "sinkKeyRef" "name" "" .Values.configuration | quote }}
+            secretName: {{ dig "gateway" "valueCapture" "auth" "apiKeyRef" "name" "" .Values.configuration | quote }}
             items:
-              - key: {{ dig "gateway" "valueCapture" "sinkKeyRef" "key" "" .Values.configuration | default "sink-key" | quote }}
-                path: sink_key
+              - key: {{ dig "gateway" "valueCapture" "auth" "apiKeyRef" "key" "" .Values.configuration | default "api-key" | quote }}
+                path: api_key
         {{- end }}
         {{- include "thunderid.redisTLSVolumes" . | nindent 8 }}
         {{- if or .Values.bootstrap.scripts .Values.bootstrap.configMap.name }}

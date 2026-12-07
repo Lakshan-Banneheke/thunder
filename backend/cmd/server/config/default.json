@@ -512,7 +512,9 @@
     "pipeline": [],
     "value_capture": {
       "sink_url": "",
-      "sink_key": ""
+      "auth": {
+        "api_key": ""
+      }
     }
   },
   "import": {

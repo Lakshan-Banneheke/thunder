@@ -55,7 +55,7 @@ func newValueSink(cfg config.GatewayValueCaptureConfig, outbound syshttp.Outboun
 	if !cfg.Enabled() || outbound == nil {
 		return nil
 	}
-	return &valueSink{url: cfg.SinkURL, key: cfg.SinkKey,
+	return &valueSink{url: cfg.SinkURL, key: cfg.Auth.APIKey,
 		client: outbound.NewUnguardedHTTPClientWithoutRedirects(captureTimeout)}
 }
 

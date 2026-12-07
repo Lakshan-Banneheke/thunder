@@ -465,8 +465,14 @@ type GatewayValueCaptureConfig struct {
 	// SinkURL is the absolute http or https URL each captured value is posted to. It may name an
 	// internal address, since the operator sets it.
 	SinkURL string `yaml:"sink_url" json:"sink_url"`
-	// SinkKey is the shared secret presented to the sink with each value. Required with SinkURL.
-	SinkKey string `yaml:"sink_key" json:"sink_key"`
+	// Auth is how the control plane authenticates to the sink. Required with SinkURL.
+	Auth GatewayValueCaptureAuthConfig `yaml:"auth" json:"auth"`
+}
+
+// GatewayValueCaptureAuthConfig is how a control plane authenticates to the value sink.
+type GatewayValueCaptureAuthConfig struct {
+	// APIKey is the shared secret presented to the sink with each value.
+	APIKey string `yaml:"api_key" json:"api_key"`
 }
 
 // Enabled reports whether captured values go to the sink.
@@ -474,11 +480,11 @@ func (c GatewayValueCaptureConfig) Enabled() bool {
 	return c.SinkURL != ""
 }
 
-// Validate checks that a sink, when set, has an absolute http or https URL and a key.
+// Validate checks that a sink, when set, has an absolute http or https URL and an API key.
 func (c GatewayValueCaptureConfig) Validate() error {
 	if !c.Enabled() {
-		if c.SinkKey != "" {
-			return fmt.Errorf("gateway.value_capture.sink_key is set without gateway.value_capture.sink_url")
+		if c.Auth.APIKey != "" {
+			return fmt.Errorf("gateway.value_capture.auth.api_key is set without gateway.value_capture.sink_url")
 		}
 		return nil
 	}
@@ -486,8 +492,8 @@ func (c GatewayValueCaptureConfig) Validate() error {
 	if err != nil || (sink.Scheme != "http" && sink.Scheme != "https") || sink.Host == "" {
 		return fmt.Errorf("gateway.value_capture.sink_url must be an absolute http or https URL")
 	}
-	if c.SinkKey == "" {
-		return fmt.Errorf("gateway.value_capture.sink_key is required with gateway.value_capture.sink_url")
+	if c.Auth.APIKey == "" {
+		return fmt.Errorf("gateway.value_capture.auth.api_key is required with gateway.value_capture.sink_url")
 	}
 	return nil
 }

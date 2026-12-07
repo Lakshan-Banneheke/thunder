@@ -70,14 +70,16 @@ func (s *fakeSink) received() []sinkPost {
 // sinkFor returns a sink client for the given URL built from an outbound factory that refuses private
 // addresses, as a sink on an internal address is reached all the same.
 func sinkFor(url string) *valueSink {
-	return newValueSink(config.GatewayValueCaptureConfig{SinkURL: url, SinkKey: "the-sink-key"},
+	return newValueSink(config.GatewayValueCaptureConfig{SinkURL: url,
+		Auth: config.GatewayValueCaptureAuthConfig{APIKey: "the-sink-key"}},
 		syshttp.Initialize(false))
 }
 
 func TestNoSinkIsBuiltWithoutASinkURL(t *testing.T) {
 	assert.False(t, valueCaptureConfig().Enabled())
 	assert.Nil(t, newValueSink(config.GatewayValueCaptureConfig{}, syshttp.Initialize(false)))
-	assert.Nil(t, newValueSink(config.GatewayValueCaptureConfig{SinkURL: "http://sink", SinkKey: "k"}, nil))
+	assert.Nil(t, newValueSink(config.GatewayValueCaptureConfig{SinkURL: "http://sink",
+		Auth: config.GatewayValueCaptureAuthConfig{APIKey: "k"}}, nil))
 }
 
 // A value is posted with the key, and the gateway it was captured for, to an internal http address.

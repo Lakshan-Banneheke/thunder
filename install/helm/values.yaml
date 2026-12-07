@@ -576,20 +576,21 @@ configuration:
   # unusedValueSweepIntervalSeconds is the least time between two such removals from the same gateway;
   # 0 removes after every apply.
   # valueCapture.sinkUrl, when set, is where a control plane posts each value it captures as a resource
-  # is written, instead of the first gateway's store. The sink receives secrets in plaintext, with the
-  # sink key in the X-Value-Sink-Key header. The key comes from an existing Kubernetes Secret, named by
-  # valueCapture.sinkKeyRef and required with sinkUrl, which is mounted into the pods and read by the
-  # server at load time; it is never a chart value.
-  #   kubectl create secret generic thunderid-value-sink --from-literal=sink-key=<key>
+  # is written, instead of the first gateway's store. The sink receives secrets in plaintext, with an
+  # API key in the X-Value-Sink-Key header. The key comes from an existing Kubernetes Secret, named by
+  # valueCapture.auth.apiKeyRef and required with sinkUrl, which is mounted into the pods and read by
+  # the server at load time; it is never a chart value.
+  #   kubectl create secret generic thunderid-value-sink --from-literal=api-key=<key>
   gateway:
     applyTimeoutSeconds: 300
     unusedValueGraceSeconds: 3600
     unusedValueSweepIntervalSeconds: 300
     valueCapture:
       sinkUrl: ""
-      sinkKeyRef:
-        name: ""
-        key: "sink-key"
+      auth:
+        apiKeyRef:
+          name: ""
+          key: "api-key"
 
   # Flow configuration
   flow:
