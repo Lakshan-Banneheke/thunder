@@ -60,3 +60,12 @@ func unusedValueSweepInterval() time.Duration {
 	}
 	return config.GetServerRuntime().Config.Gateway.UnusedValueSweepInterval()
 }
+
+// valueCaptureConfig is where captured values are sent instead of the first gateway's store; without a
+// server runtime, nowhere else.
+func valueCaptureConfig() config.GatewayValueCaptureConfig {
+	if !config.IsServerRuntimeInitialized() {
+		return config.GatewayValueCaptureConfig{}
+	}
+	return config.GetServerRuntime().Config.Gateway.ValueCapture
+}

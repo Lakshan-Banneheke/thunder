@@ -61,6 +61,10 @@ const FlowSecretHeaderName = "Flow-Secret"
 // so it never competes with an OAuth bearer token a request may legitimately carry as well.
 const APIKeyHeaderName = "API-Key"
 
+// ValueSinkKeyHeaderName is the header the shared key is presented in when a captured value is sent
+// to the value sink an operator configured.
+const ValueSinkKeyHeaderName = "X-Value-Sink-Key"
+
 // AttestationTokenHeaderName is the name of the header used to present a platform attestation token
 // (e.g. a Google Play Integrity token) when a mobile application initiates a flow directly over HTTP.
 const AttestationTokenHeaderName = "Attestation-Token"

@@ -33,6 +33,26 @@ func TestAuthZENPDPDefaultsMergeAndValidation(t *testing.T) {
 	assert.Error(t, (AuthZENPDPConfig{RetryCount: &negative}).Validate())
 }
 
+func TestGatewayValueCaptureMergeAndValidation(t *testing.T) {
+	key := GatewayValueCaptureAuthConfig{APIKey: "key"}
+	base := Config{}
+	user := Config{Gateway: GatewayConfig{ValueCapture: GatewayValueCaptureConfig{
+		SinkURL: "http://sink.internal:9099/capture/values", Auth: key}}}
+	mergeConfigs(&base, &user)
+	assert.True(t, base.Gateway.ValueCapture.Enabled())
+	assert.Equal(t, "key", base.Gateway.ValueCapture.Auth.APIKey)
+	assert.NoError(t, base.Gateway.ValueCapture.Validate())
+
+	assert.False(t, GatewayValueCaptureConfig{}.Enabled())
+	assert.NoError(t, GatewayValueCaptureConfig{}.Validate())
+	assert.NoError(t, GatewayValueCaptureConfig{SinkURL: "https://sink", Auth: key}.Validate())
+	assert.Error(t, GatewayValueCaptureConfig{Auth: key}.Validate())
+	assert.Error(t, GatewayValueCaptureConfig{SinkURL: "http://sink"}.Validate())
+	assert.Error(t, GatewayValueCaptureConfig{SinkURL: "ftp://sink", Auth: key}.Validate())
+	assert.Error(t, GatewayValueCaptureConfig{SinkURL: "/capture/values", Auth: key}.Validate())
+	assert.Error(t, GatewayValueCaptureConfig{SinkURL: "http://%zz", Auth: key}.Validate())
+}
+
 type ConfigTestSuite struct {
 	suite.Suite
 	originalEnvVars map[string]string

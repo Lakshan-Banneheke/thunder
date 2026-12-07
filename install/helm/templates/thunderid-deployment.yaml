@@ -158,6 +158,12 @@ spec:
               mountPath: /opt/thunderid/config/secrets/user-lookup
               readOnly: true
             {{- end }}
+            {{- if (dig "gateway" "valueCapture" "sinkUrl" "" .Values.configuration) }}
+            # The value sink's API key, from the Secret the values name.
+            - name: value-sink-key
+              mountPath: /opt/thunderid/config/secrets/value-sink
+              readOnly: true
+            {{- end }}
             {{- include "thunderid.redisTLSVolumeMounts" . | nindent 12 }}
             - name: gate-config-volume
               mountPath: /opt/thunderid/apps/gate/config.js
@@ -206,6 +212,14 @@ spec:
               - key: {{ .key | default "client-secret" | quote }}
                 path: client_secret
         {{- end }}
+        {{- end }}
+        {{- if (dig "gateway" "valueCapture" "sinkUrl" "" .Values.configuration) }}
+        - name: value-sink-key
+          secret:
+            secretName: {{ dig "gateway" "valueCapture" "auth" "apiKeyRef" "name" "" .Values.configuration | quote }}
+            items:
+              - key: {{ dig "gateway" "valueCapture" "auth" "apiKeyRef" "key" "" .Values.configuration | default "api-key" | quote }}
+                path: api_key
         {{- end }}
         {{- include "thunderid.redisTLSVolumes" . | nindent 8 }}
         - name: gate-config-volume
